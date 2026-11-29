@@ -3,15 +3,17 @@ const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const KEY = 'nudicare.v1';
+let LANG = 'kn-IN';
+const say = (kn, en) => LANG === 'kn-IN' ? kn : en;
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const YES = /houdu|haudu|yes|ಹೌದು|haan/i, NO = /illa|\bno\b|ಇಲ್ಲ|beda/i;
 
 function iso(d) { const x = new Date(); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); }
 
 let db = { logs: [], drafts: [], follow: [
-  { id: 1, name: 'Lakshmi', reason: 'Newborn weight check', due: iso(0), done: false },
-  { id: 2, name: 'Meena', reason: 'Immunization due', due: iso(-1), done: false },
-  { id: 3, name: 'Savitha', reason: 'Antenatal check-up', due: iso(1), done: false } ] };
+  { id: 1, name: 'ಲಕ್ಷ್ಮಿ', reason: 'Newborn weight check', due: iso(0), done: false },
+  { id: 2, name: 'ಮೀನಾ', reason: 'Immunization due', due: iso(-1), done: false },
+  { id: 3, name: 'ಸವಿತಾ', reason: 'Antenatal check-up', due: iso(1), done: false } ] };
 try { const s = localStorage.getItem(KEY); if (s) db = JSON.parse(s); } catch (e) { /* storage blocked: stay in memory */ }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} }
 
@@ -24,7 +26,7 @@ function speak(t) {
   return new Promise(res => {
     if (!('speechSynthesis' in window)) return res();
     const u = new SpeechSynthesisUtterance(t);
-    u.lang = 'kn-IN'; u.onend = u.onerror = res;
+    u.lang = LANG; u.onend = u.onerror = res;
     speechSynthesis.cancel(); speechSynthesis.speak(u);
   });
 }
@@ -33,7 +35,7 @@ function listen() {
   return new Promise((res, rej) => {
     if (!SR) return rej('no-speech-api');
     const r = new SR(); let got = false;
-    r.lang = 'kn-IN'; r.interimResults = false;
+    r.lang = LANG; r.interimResults = false;
     r.onresult = e => { got = true; res({ text: e.results[0][0].transcript, conf: e.results[0][0].confidence }); };
     r.onerror = e => rej(e.error);
     r.onend = () => { if (!got) rej('no-speech'); };
@@ -59,16 +61,17 @@ function extract(t) {
   const L = t.toLowerCase(), obs = [];
   const name = findName(t);
   const mo = L.match(MONTHS);
-  const preg = /pregnan|garbh|ಗರ್ಭ/.test(L);
+  const preg = /pregnan|garbh|ಗರ್ಭ|ಪ್ರೆಗ್ನ|ಪ್ರೆಗ್ನೆನ್ಸಿ/.test(L);
   if (preg) obs.push(mo ? (KN_NUM[mo[1]] || mo[1]) + ' months pregnant' : 'pregnant');
-  if (/swelling|ubbu|ಊತ|ಬಾವು/.test(L)) obs.push(/kaal|ಕಾಲು|ಕಾಲಿ|ಕಾಲ್|foot|feet/.test(L) ? 'foot swelling' : 'swelling');
+  else if (mo) obs.push((KN_NUM[mo[1]] || mo[1]) + ' months');
+  if (/swelling|ubbu|ಊತ|ಬಾವು|ಉಬ್ಬ|ಸ್ವೆಲ್ಲಿಂಗ್/.test(L)) obs.push(/kaal|ಕಾಲು|ಕಾಲಿ|ಕಾಲ್|foot|feet/.test(L) ? 'foot swelling' : 'swelling');
   if (/\bbp\b|ಬಿಪಿ|ರಕ್ತದೊತ್ತಡ/.test(L)) obs.push('BP mentioned');
   if (/fever|jwara|ಜ್ವರ/.test(L)) obs.push('fever');
   const w = L.match(/(\d+(?:\.\d+)?)\s*(?:kg|kilo|ಕೆಜಿ|ಕಿಲೋ)/);
   if (w) obs.push('weight ' + w[1] + ' kg');
-  const vac = /vaccin|injection|immuni|ಲಸಿಕೆ|ಇಂಜೆಕ್ಷನ್/.test(L);
+  const vac = /vaccin|injection|immuni|ಲಸಿಕೆ|ಇಂಜೆಕ್ಷನ್|ವ್ಯಾಕ್ಸಿ/.test(L);
   if (vac) obs.push('vaccine');
-  const missed = /miss|baralilla|aagilla|ಬಂದಿಲ್ಲ|ಆಗಿಲ್ಲ|ಮಿಸ್/.test(L);
+  const missed = /miss|baralilla|aagilla|ಬಂದಿಲ್ಲ|ಆಗಿಲ್ಲ|ಮಿಸ್|ತಪ್ಪಿ/.test(L);
   if (missed) obs.push(/check-?up|ಚೆಕ್|ತಪಾಸಣೆ/.test(L) ? 'missed last check-up' : 'missed follow-up');
   const baby = /baby|magu|ಮಗು|newborn|ನವಜಾತ/.test(L);
   const cat = vac ? 'immunization' : (w || baby) ? 'newborn' : preg ? 'antenatal' : 'general_followup';
@@ -87,7 +90,7 @@ async function handle(text, conf) {
   renderCard(); step(3);
   setStatus(rec.uncertain ? 'Check the highlighted field, then confirm.' : 'Say houdu to save with reminder, or illa.');
   const o = rec.observations.join(', ');
-  await speak(rec.person_name + ', ' + o + '. ಸರಿಯೇ? ಹೌದು ಅಥವಾ ಇಲ್ಲ ಹೇಳಿ');
+  await speak(rec.person_name + ', ' + o + '. ' + say('ಸರಿಯೇ? ಹೌದು ಅಥವಾ ಇಲ್ಲ ಹೇಳಿ', 'Is this correct? Say yes or no.'));
   if (rec.uncertain || !rec) return;
   try {
     const a = await listen();
@@ -97,7 +100,7 @@ async function handle(text, conf) {
 
 function renderCard() {
   const c = $('#card'); c.hidden = false;
-  c.innerHTML = '<b>Visit Log Card</b>' +
+  c.innerHTML = '<b>Visit Log Card</b><label>What I heard</label><div>' + esc(rec.raw) + '</div>' +
     '<label for="nm">Person name</label><input id="nm" class="' + (rec.person_name ? '' : 'warn') + '" value="' + esc(rec.person_name) + '">' +
     '<label>Category</label><div>' + esc(rec.visit_category) + '</div>' +
     '<label>Observations</label>' + (rec.observations.length ? '<ul>' + rec.observations.map(o => '<li>' + esc(o) + '</li>').join('') + '</ul>' : '<div class="warn">Nothing understood. Speak again or type.</div>') +
@@ -116,7 +119,7 @@ function commit(remind) {
   if (remind) db.follow.unshift({ id, name: rec.person_name, reason: rec.observations[0], due: rec.reminder_date, done: false });
   save(); $('#card').hidden = true; step(0);
   setStatus('Saved' + (remind ? ' with reminder for ' + rec.reminder_date : '') + (navigator.onLine ? '.' : ' on phone. Will sync when online.'));
-  speak('ಸೇವ್ ಆಯಿತು'); rec = null; renderAll();
+  speak(say('ಸೇವ್ ಆಯಿತು', 'Saved')); rec = null; renderAll();
 }
 
 function fail(reason, text) {
@@ -127,7 +130,7 @@ function fail(reason, text) {
     save(); renderAll(); setStatus('Could not understand twice. Saved as a draft: Review later.');
   } else {
     setStatus('Could not hear clearly (' + reason + '). Move closer and tap again.');
-    speak('ಮತ್ತೊಮ್ಮೆ ಹೇಳಿ');
+    speak(say('ಮತ್ತೊಮ್ಮೆ ಹೇಳಿ', 'Please say that again'));
   }
 }
 
@@ -188,8 +191,8 @@ async function askCommand(f) {
 }
 
 $('#readAloud').onclick = async () => {
-  const d = due().filter(f => f.due <= iso(0));
-  if (!d.length) { speak('ಇಂದು ಯಾವುದೇ ಫಾಲೋ ಅಪ್ ಇಲ್ಲ'); return; }
+  const d = due();
+  if (!d.length) { speak(say('ಯಾವುದೇ ಫಾಲೋ ಅಪ್ ಬಾಕಿ ಇಲ್ಲ', 'No follow-ups pending')); return; }
   for (const f of d) {
     await speak(f.name + ', ' + f.reason + ', ' + label(f.due));
     await askCommand(f);
@@ -223,3 +226,9 @@ window.addEventListener('online', () => { db.logs.forEach(l => l.pending_sync = 
 window.addEventListener('offline', net);
 if (!SR) setStatus('This browser has no speech input. Use Chrome, or type below.');
 net(); renderAll();
+
+// Speech language selector: Kannada script for Kannada, plain text for English or Hindi.
+$('#lang').onchange = e => { LANG = e.target.value; setStatus('Speech language: ' + e.target.selectedOptions[0].text); };
+
+// Clears saved demo data so a recording starts clean.
+$('#reset').onclick = () => { try { localStorage.removeItem(KEY); } catch (e) {} location.reload(); };
