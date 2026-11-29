@@ -41,27 +41,43 @@ function listen() {
   });
 }
 
-// Rule-based extraction: works with Romanized Kannada, Kannada script and English words.
+// Rule-based extraction: Chrome returns Kannada script, so both scripts and English words are matched.
+const KN_NUM = { 'ಒಂದು': 1, 'ಎರಡು': 2, 'ಮೂರು': 3, 'ನಾಲ್ಕು': 4, 'ಐದು': 5, 'ಆರು': 6, 'ಏಳು': 7, 'ಎಂಟು': 8, 'ಒಂಬತ್ತು': 9, 'ಹತ್ತು': 10 };
+const GREET = /^(hello|hi|hey|namaskara|namaste|ಹಲೋ|ನಮಸ್ಕಾರ|ಹಾಯ್)$/i;
+const MONTHS = new RegExp('(\\d+|' + Object.keys(KN_NUM).join('|') + ')\\s*(?:tingalu|ತಿಂಗಳು|month)');
+
+function findName(t) {
+  const clean = w => (w || '').replace(/[,.]/g, '');
+  let m = t.match(/(?:hesaru|hesru|hesar|name is|ಹೆಸರು)\s+(\S+)/i);
+  if (m) return clean(m[1]);
+  m = t.match(/^\s*(\S+?)\s+(?:avrige|avarige|avara|avaru|ಅವರಿಗೆ|ಅವರ)(?:\s|$)/i);
+  if (m) return clean(m[1]);
+  return clean(t.split(/\s+/).filter(w => !GREET.test(clean(w)))[0]);
+}
+
 function extract(t) {
   const L = t.toLowerCase(), obs = [];
-  const m = t.match(/^\s*(\S+?)\s+(?:avrige|avarige|avara|avaru|ge|ಅವರಿಗೆ|ಅವರ)\b/i) || t.match(/^\s*(\S+)/);
-  const name = m ? m[1].replace(/[,.]/g, '') : '';
-  const mo = L.match(/(\d+)\s*(?:tingalu|ತಿಂಗಳು|month)/);
+  const name = findName(t);
+  const mo = L.match(MONTHS);
   const preg = /pregnan|garbh|ಗರ್ಭ/.test(L);
-  if (preg) obs.push(mo ? mo[1] + ' months pregnant' : 'pregnant');
-  if (/swelling|ubbu|ಊತ/.test(L)) obs.push(/kaal|ಕಾಲು|foot|feet/.test(L) ? 'foot swelling' : 'swelling');
-  if (/\bbp\b|ಬಿಪಿ/.test(L)) obs.push('BP mentioned');
+  if (preg) obs.push(mo ? (KN_NUM[mo[1]] || mo[1]) + ' months pregnant' : 'pregnant');
+  if (/swelling|ubbu|ಊತ|ಬಾವು/.test(L)) obs.push(/kaal|ಕಾಲು|ಕಾಲಿ|ಕಾಲ್|foot|feet/.test(L) ? 'foot swelling' : 'swelling');
+  if (/\bbp\b|ಬಿಪಿ|ರಕ್ತದೊತ್ತಡ/.test(L)) obs.push('BP mentioned');
   if (/fever|jwara|ಜ್ವರ/.test(L)) obs.push('fever');
-  const w = L.match(/(\d+(?:\.\d+)?)\s*(?:kg|kilo|ಕೆಜಿ)/);
+  const w = L.match(/(\d+(?:\.\d+)?)\s*(?:kg|kilo|ಕೆಜಿ|ಕಿಲೋ)/);
   if (w) obs.push('weight ' + w[1] + ' kg');
-  const vac = /vaccin|injection|immuni|ಲಸಿಕೆ/.test(L);
+  const vac = /vaccin|injection|immuni|ಲಸಿಕೆ|ಇಂಜೆಕ್ಷನ್/.test(L);
   if (vac) obs.push('vaccine');
-  const missed = /miss|baralilla|aagilla|ಬಂದಿಲ್ಲ|ಆಗಿಲ್ಲ/.test(L);
-  if (missed) obs.push(/check-?up/.test(L) ? 'missed last check-up' : 'missed follow-up');
-  const cat = vac ? 'immunization' : (w || /baby|magu|ಮಗು|newborn/.test(L)) ? 'newborn' : preg ? 'antenatal' : 'general_followup';
-  const day = /ivattu|today|ಇವತ್ತು/.test(L) ? 0 : /eradu dina|2 days/.test(L) ? 2 : 1;
+  const missed = /miss|baralilla|aagilla|ಬಂದಿಲ್ಲ|ಆಗಿಲ್ಲ|ಮಿಸ್/.test(L);
+  if (missed) obs.push(/check-?up|ಚೆಕ್|ತಪಾಸಣೆ/.test(L) ? 'missed last check-up' : 'missed follow-up');
+  const baby = /baby|magu|ಮಗು|newborn|ನವಜಾತ/.test(L);
+  const cat = vac ? 'immunization' : (w || baby) ? 'newborn' : preg ? 'antenatal' : 'general_followup';
+  const day = /ivattu|today|ಇವತ್ತು|ಇಂದು/.test(L) ? 0 : /eradu dina|2 days|ಎರಡು ದಿನ/.test(L) ? 2 : 1;
+  // No keyword matched: keep her own words instead of dropping them, and ask her to check.
+  const freeText = !obs.length && t.trim().length > 0;
+  if (freeText) obs.push(t.trim());
   return { person_name: name, visit_category: cat, observations: obs, missed_followup: missed,
-           reminder_date: iso(day), raw: t, uncertain: !name || !obs.length };
+           reminder_date: iso(day), raw: t, freeText, uncertain: !name || freeText };
 }
 
 async function handle(text, conf) {
