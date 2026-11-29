@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NudiCare - voice visit log for ASHA workers</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>NudiCare <small>ನುಡಿ</small></h1>
+  <span id="sync" class="badge">online</span>
+</header>
+<nav>
+  <button data-v="home" class="on">Home</button>
+  <button data-v="reminders">Reminders</button>
+  <button data-v="logs">Logs</button>
+  <button data-v="drafts">Drafts</button>
+</nav>
+<main>
+  <section id="home" class="view on">
+    <button id="mic" aria-label="Speak Log"><b>Speak Log</b><span>tap and talk after a visit</span></button>
+    <p id="status" aria-live="polite">Ready. Tap Speak Log.</p>
+    <div class="steps"><i id="s1">Listening</i><i id="s2">Extracting</i><i id="s3">Confirm to Save</i></div>
+    <div id="card" hidden></div>
+    <details class="fallback">
+      <summary>Mic not working? Type or try a sample</summary>
+      <textarea id="typed" rows="3" placeholder="Savita avrige 7 tingalu pregnancy, kaali alli swelling ide, last check-up miss aagide"></textarea>
+      <button id="useText">Use this text</button>
+      <button id="sample" class="ghost">Fill sample</button>
+    </details>
+    <h2>Due today</h2>
+    <ul id="homeDue" class="list"></ul>
+  </section>
+  <section id="reminders" class="view">
+    <button id="readAloud" class="wide">Read due follow-ups aloud</button>
+    <ul id="followList" class="list"></ul>
+  </section>
+  <section id="logs" class="view">
+    <button id="exportCsv" class="wide">Export logs as CSV</button>
+    <ul id="logList" class="list"></ul>
+  </section>
+  <section id="drafts" class="view"><ul id="draftList" class="list"></ul></section>
+</main>
+<p class="note">NudiCare only structures what you say and sets reminders. It never diagnoses or advises treatment.</p>
+<script src="app.js"></script>
+</body>
+</html>

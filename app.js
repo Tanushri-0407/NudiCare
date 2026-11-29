@@ -1,0 +1,209 @@
+// NudiCare: voice-first visit log for ASHA workers. No keys, no backend.
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const KEY = 'nudicare.v1';
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const YES = /houdu|haudu|yes|ಹೌದು|haan/i, NO = /illa|\bno\b|ಇಲ್ಲ|beda/i;
+
+function iso(d) { const x = new Date(); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); }
+
+let db = { logs: [], drafts: [], follow: [
+  { id: 1, name: 'Lakshmi', reason: 'Newborn weight check', due: iso(0), done: false },
+  { id: 2, name: 'Meena', reason: 'Immunization due', due: iso(-1), done: false },
+  { id: 3, name: 'Savitha', reason: 'Antenatal check-up', due: iso(1), done: false } ] };
+try { const s = localStorage.getItem(KEY); if (s) db = JSON.parse(s); } catch (e) { /* storage blocked: stay in memory */ }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} }
+
+let fails = 0, rec = null;
+
+function setStatus(t) { $('#status').textContent = t; }
+function step(n) { [1, 2, 3].forEach(i => $('#s' + i).classList.toggle('on', i === n)); }
+
+function speak(t) {
+  return new Promise(res => {
+    if (!('speechSynthesis' in window)) return res();
+    const u = new SpeechSynthesisUtterance(t);
+    u.lang = 'kn-IN'; u.onend = u.onerror = res;
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
+  });
+}
+
+function listen() {
+  return new Promise((res, rej) => {
+    if (!SR) return rej('no-speech-api');
+    const r = new SR(); let got = false;
+    r.lang = 'kn-IN'; r.interimResults = false;
+    r.onresult = e => { got = true; res({ text: e.results[0][0].transcript, conf: e.results[0][0].confidence }); };
+    r.onerror = e => rej(e.error);
+    r.onend = () => { if (!got) rej('no-speech'); };
+    r.start();
+  });
+}
+
+// Rule-based extraction: works with Romanized Kannada, Kannada script and English words.
+function extract(t) {
+  const L = t.toLowerCase(), obs = [];
+  const m = t.match(/^\s*(\S+?)\s+(?:avrige|avarige|avara|avaru|ge|ಅವರಿಗೆ|ಅವರ)\b/i) || t.match(/^\s*(\S+)/);
+  const name = m ? m[1].replace(/[,.]/g, '') : '';
+  const mo = L.match(/(\d+)\s*(?:tingalu|ತಿಂಗಳು|month)/);
+  const preg = /pregnan|garbh|ಗರ್ಭ/.test(L);
+  if (preg) obs.push(mo ? mo[1] + ' months pregnant' : 'pregnant');
+  if (/swelling|ubbu|ಊತ/.test(L)) obs.push(/kaal|ಕಾಲು|foot|feet/.test(L) ? 'foot swelling' : 'swelling');
+  if (/\bbp\b|ಬಿಪಿ/.test(L)) obs.push('BP mentioned');
+  if (/fever|jwara|ಜ್ವರ/.test(L)) obs.push('fever');
+  const w = L.match(/(\d+(?:\.\d+)?)\s*(?:kg|kilo|ಕೆಜಿ)/);
+  if (w) obs.push('weight ' + w[1] + ' kg');
+  const vac = /vaccin|injection|immuni|ಲಸಿಕೆ/.test(L);
+  if (vac) obs.push('vaccine');
+  const missed = /miss|baralilla|aagilla|ಬಂದಿಲ್ಲ|ಆಗಿಲ್ಲ/.test(L);
+  if (missed) obs.push(/check-?up/.test(L) ? 'missed last check-up' : 'missed follow-up');
+  const cat = vac ? 'immunization' : (w || /baby|magu|ಮಗು|newborn/.test(L)) ? 'newborn' : preg ? 'antenatal' : 'general_followup';
+  const day = /ivattu|today|ಇವತ್ತು/.test(L) ? 0 : /eradu dina|2 days/.test(L) ? 2 : 1;
+  return { person_name: name, visit_category: cat, observations: obs, missed_followup: missed,
+           reminder_date: iso(day), raw: t, uncertain: !name || !obs.length };
+}
+
+async function handle(text, conf) {
+  fails = 0; step(2); setStatus('Extracting...');
+  rec = extract(text);
+  if (typeof conf === 'number' && conf > 0 && conf < 0.5) rec.uncertain = true;
+  renderCard(); step(3);
+  setStatus(rec.uncertain ? 'Check the highlighted field, then confirm.' : 'Say houdu to save with reminder, or illa.');
+  const o = rec.observations.join(', ');
+  await speak(rec.person_name + ', ' + o + '. ಸರಿಯೇ? ಹೌದು ಅಥವಾ ಇಲ್ಲ ಹೇಳಿ');
+  if (rec.uncertain || !rec) return;
+  try {
+    const a = await listen();
+    if (YES.test(a.text)) commit(true); else if (NO.test(a.text)) commit(false);
+  } catch (e) { /* user can tap the buttons instead */ }
+}
+
+function renderCard() {
+  const c = $('#card'); c.hidden = false;
+  c.innerHTML = '<b>Visit Log Card</b>' +
+    '<label for="nm">Person name</label><input id="nm" class="' + (rec.person_name ? '' : 'warn') + '" value="' + esc(rec.person_name) + '">' +
+    '<label>Category</label><div>' + esc(rec.visit_category) + '</div>' +
+    '<label>Observations</label>' + (rec.observations.length ? '<ul>' + rec.observations.map(o => '<li>' + esc(o) + '</li>').join('') + '</ul>' : '<div class="warn">Nothing understood. Speak again or type.</div>') +
+    '<label>Missed follow-up</label><div>' + (rec.missed_followup ? 'yes' : 'no') + '</div>' +
+    '<label>Reminder date</label><div>' + rec.reminder_date + '</div>' +
+    '<div class="row"><button id="yes">Houdu: save + remind</button><button id="no" class="ghost">Illa: save only</button></div>';
+  $('#yes').onclick = () => commit(true);
+  $('#no').onclick = () => commit(false);
+}
+
+function commit(remind) {
+  rec.person_name = ($('#nm').value || '').trim();
+  if (!rec.person_name || !rec.observations.length) { setStatus('Add a name and at least one observation first.'); return; }
+  const id = Date.now();
+  db.logs.unshift({ ...rec, id, at: new Date().toISOString(), pending_sync: !navigator.onLine });
+  if (remind) db.follow.unshift({ id, name: rec.person_name, reason: rec.observations[0], due: rec.reminder_date, done: false });
+  save(); $('#card').hidden = true; step(0);
+  setStatus('Saved' + (remind ? ' with reminder for ' + rec.reminder_date : '') + (navigator.onLine ? '.' : ' on phone. Will sync when online.'));
+  speak('ಸೇವ್ ಆಯಿತು'); rec = null; renderAll();
+}
+
+function fail(reason, text) {
+  fails++;
+  if (fails >= 2) {
+    fails = 0; step(0);
+    db.drafts.unshift({ id: Date.now(), raw: text || '(no text captured)', at: new Date().toISOString() });
+    save(); renderAll(); setStatus('Could not understand twice. Saved as a draft: Review later.');
+  } else {
+    setStatus('Could not hear clearly (' + reason + '). Move closer and tap again.');
+    speak('ಮತ್ತೊಮ್ಮೆ ಹೇಳಿ');
+  }
+}
+
+$('#mic').onclick = async () => {
+  const b = $('#mic'); b.classList.add('live'); step(1); setStatus('Listening...');
+  try { const r = await listen(); b.classList.remove('live'); await handle(r.text, r.conf); }
+  catch (e) { b.classList.remove('live'); step(0); fail(String(e)); }
+};
+$('#useText').onclick = () => { const t = $('#typed').value.trim(); if (t) handle(t, 1); };
+$('#sample').onclick = () => { $('#typed').value = 'Savita avrige 7 tingalu pregnancy, kaali alli swelling ide, last check-up miss aagide'; };
+
+function label(d) { return d < iso(0) ? 'overdue' : d === iso(0) ? 'due today' : 'due ' + d; }
+function due() { return db.follow.filter(f => !f.done).sort((a, b) => a.due.localeCompare(b.due)); }
+
+function followItem(f, buttons) {
+  const cls = f.due < iso(0) ? 'over' : f.due === iso(0) ? 'today' : '';
+  return '<li class="' + cls + '"><b>' + esc(f.name) + '</b><small>' + esc(f.reason) + ' - ' + label(f.due) + '</small>' +
+    (buttons ? '<div class="row"><button data-done="' + f.id + '">Done</button><button class="ghost" data-snz="' + f.id + '">Snooze tomorrow</button></div>' : '') + '</li>';
+}
+
+function renderAll() {
+  const d = due();
+  $('#homeDue').innerHTML = d.filter(f => f.due <= iso(0)).map(f => followItem(f, false)).join('') || '<li class="empty">Nothing due today.</li>';
+  $('#followList').innerHTML = d.map(f => followItem(f, true)).join('') || '<li class="empty">All follow-ups done.</li>';
+  $('#logList').innerHTML = db.logs.map(l => '<li><b>' + esc(l.person_name) + '</b> <span class="tag">' + esc(l.visit_category) + '</span>' +
+    (l.pending_sync ? ' <span class="tag">pending_sync</span>' : '') + '<small>' + esc(l.observations.join(', ')) + '</small></li>').join('') || '<li class="empty">No logs yet. Tap Speak Log on Home.</li>';
+  $('#draftList').innerHTML = db.drafts.map(x => '<li>' + esc(x.raw) + '<div class="row"><button data-use="' + x.id + '">Review</button><button class="ghost" data-del="' + x.id + '">Delete</button></div></li>').join('') || '<li class="empty">No drafts.</li>';
+}
+
+document.addEventListener('click', e => {
+  const t = e.target.dataset || {};
+  if (t.done) { db.follow.find(f => f.id == t.done).done = true; }
+  else if (t.snz) { db.follow.find(f => f.id == t.snz).due = iso(1); }
+  else if (t.del) { db.drafts = db.drafts.filter(x => x.id != t.del); }
+  else if (t.use) { const x = db.drafts.find(x => x.id == t.use); db.drafts = db.drafts.filter(y => y.id != x.id); show('home'); $('#typed').value = x.raw; handle(x.raw, 1); }
+  else if (t.v) { show(t.v); return; } else return;
+  save(); renderAll();
+});
+
+function show(v) {
+  $$('.view').forEach(s => s.classList.toggle('on', s.id === v));
+  $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+}
+
+// Voice commands for reminders: after each item she can say "done" or "snooze".
+const DONE = /done|aayitu|ಆಯಿತು|mugidu|ಮುಗಿದಿದೆ/i, SNOOZE = /snooze|naale|ನಾಳೆ|later/i;
+
+async function askCommand(f) {
+  try {
+    const a = await listen();
+    if (DONE.test(a.text)) { f.done = true; setStatus(f.name + ' marked done.'); }
+    else if (SNOOZE.test(a.text)) { f.due = iso(1); setStatus(f.name + ' snoozed to tomorrow.'); }
+    else setStatus('No command heard for ' + f.name + '. Use the buttons.');
+  } catch (e) {
+    setStatus('No command heard for ' + f.name + '. Use the buttons.');
+  }
+  save(); renderAll();
+}
+
+$('#readAloud').onclick = async () => {
+  const d = due().filter(f => f.due <= iso(0));
+  if (!d.length) { speak('ಇಂದು ಯಾವುದೇ ಫಾಲೋ ಅಪ್ ಇಲ್ಲ'); return; }
+  for (const f of d) {
+    await speak(f.name + ', ' + f.reason + ', ' + label(f.due));
+    await askCommand(f);
+  }
+};
+
+// Export logs as a CSV file so a supervisor can open them in a spreadsheet.
+function toCsv() {
+  const head = ['person_name', 'visit_category', 'observations', 'missed_followup', 'reminder_date', 'saved_at'];
+  const q = v => '"' + String(v).replace(/"/g, '""') + '"';
+  const rows = db.logs.map(l => [l.person_name, l.visit_category, l.observations.join('; '),
+    l.missed_followup, l.reminder_date, l.at].map(q).join(','));
+  return [head.join(',')].concat(rows).join('\n');
+}
+
+$('#exportCsv').onclick = () => {
+  if (!db.logs.length) { setStatus('No logs to export yet.'); return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([toCsv()], { type: 'text/csv' }));
+  a.download = 'nudicare-logs.csv';
+  a.click();
+};
+
+// Space bar starts Speak Log on desktop, handy for demos.
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space' && e.target === document.body) { e.preventDefault(); $('#mic').click(); }
+});
+
+function net() { const b = $('#sync'); b.textContent = navigator.onLine ? 'online' : 'offline: saving on phone'; b.classList.toggle('off', !navigator.onLine); }
+window.addEventListener('online', () => { db.logs.forEach(l => l.pending_sync = false); save(); net(); renderAll(); });
+window.addEventListener('offline', net);
+if (!SR) setStatus('This browser has no speech input. Use Chrome, or type below.');
+net(); renderAll();
