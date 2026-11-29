@@ -4,4 +4,4 @@ services:
     ports:
       - "3000:80"
     volumes:
-      - ./app:/usr/share/nginx/html:ro
+      - ./:/usr/share/nginx/html:ro
