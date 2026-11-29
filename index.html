@@ -9,6 +9,7 @@
 <body>
 <header>
   <h1>NudiCare <small>ನುಡಿ</small></h1>
+  <select id="lang" aria-label="Speech language" style="font:inherit;padding:.3rem;border-radius:8px"><option value="kn-IN">ಕನ್ನಡ</option><option value="en-IN">English</option><option value="hi-IN">हिन्दी</option></select>
   <span id="sync" class="badge">online</span>
 </header>
 <nav>
@@ -33,7 +34,7 @@
     <ul id="homeDue" class="list"></ul>
   </section>
   <section id="reminders" class="view">
-    <button id="readAloud" class="wide">Read due follow-ups aloud</button>
+    <button id="readAloud" class="wide">Read all pending follow-ups aloud</button>
     <ul id="followList" class="list"></ul>
   </section>
   <section id="logs" class="view">
@@ -42,7 +43,7 @@
   </section>
   <section id="drafts" class="view"><ul id="draftList" class="list"></ul></section>
 </main>
-<p class="note">NudiCare only structures what you say and sets reminders. It never diagnoses or advises treatment.</p>
+<p class="note">NudiCare only structures what you say and sets reminders. It never diagnoses or advises treatment. <button id="reset" class="ghost" style="margin-left:.5rem">Reset demo data</button></p>
 <script src="app.js"></script>
 </body>
 </html>
