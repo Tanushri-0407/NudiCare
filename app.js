@@ -8,7 +8,7 @@ const say = (kn, en) => LANG === 'kn-IN' ? kn : en;
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const YES = /houdu|haudu|yes|ಹೌದು|haan/i, NO = /illa|\bno\b|ಇಲ್ಲ|beda/i;
 
-function iso(d) { const x = new Date(); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); }
+function iso(d) { const x = new Date(); x.setDate(x.getDate() + d); return x.toLocaleDateString('en-CA'); }
 
 let db = { logs: [], drafts: [], follow: [
   { id: 1, name: 'ಲಕ್ಷ್ಮಿ', reason: 'Newborn weight check', due: iso(0), done: false },
@@ -72,9 +72,11 @@ function extract(t) {
   const vac = /vaccin|injection|immuni|ಲಸಿಕೆ|ಇಂಜೆಕ್ಷನ್|ವ್ಯಾಕ್ಸಿ/.test(L);
   if (vac) obs.push('vaccine');
   const missed = /miss|baralilla|aagilla|ಬಂದಿಲ್ಲ|ಆಗಿಲ್ಲ|ಮಿಸ್|ತಪ್ಪಿ/.test(L);
-  if (missed) obs.push(/check-?up|ಚೆಕ್|ತಪಾಸಣೆ/.test(L) ? 'missed last check-up' : 'missed follow-up');
+  if (missed) obs.push(/check-?up|ಚೆಕ್|ಚೇಕ|ತಪಾಸಣೆ/.test(L) ? 'missed last check-up' : 'missed follow-up');
   const baby = /baby|magu|ಮಗು|newborn|ನವಜಾತ/.test(L);
-  const cat = vac ? 'immunization' : (w || baby) ? 'newborn' : preg ? 'antenatal' : 'general_followup';
+  const post = /postnatal|delivery|prasava|ಪ್ರಸವ|ಹೆರಿಗೆ|ಡೆಲಿವರಿ/.test(L);
+  if (post) obs.push('recent delivery');
+  const cat = vac ? 'immunization' : (w || baby) ? 'newborn' : post ? 'postnatal' : preg ? 'antenatal' : 'general_followup';
   const day = /ivattu|today|ಇವತ್ತು|ಇಂದು/.test(L) ? 0 : /eradu dina|2 days|ಎರಡು ದಿನ/.test(L) ? 2 : 1;
   // No keyword matched: keep her own words instead of dropping them, and ask her to check.
   const freeText = !obs.length && t.trim().length > 0;
@@ -88,38 +90,55 @@ async function handle(text, conf) {
   rec = extract(text);
   if (typeof conf === 'number' && conf > 0 && conf < 0.5) rec.uncertain = true;
   renderCard(); step(3);
-  setStatus(rec.uncertain ? 'Check the highlighted field, then confirm.' : 'Say houdu to save with reminder, or illa.');
+  setStatus(rec.uncertain ? 'Check the highlighted field, then confirm.' : 'Say houdu to save, or illa to fix. You can also edit the card.');
   const o = rec.observations.join(', ');
   await speak(rec.person_name + ', ' + o + '. ' + say('ಸರಿಯೇ? ಹೌದು ಅಥವಾ ಇಲ್ಲ ಹೇಳಿ', 'Is this correct? Say yes or no.'));
   if (rec.uncertain || !rec) return;
   try {
     const a = await listen();
-    if (YES.test(a.text)) commit(true); else if (NO.test(a.text)) commit(false);
+    if (YES.test(a.text)) commit(); else if (NO.test(a.text)) setStatus('Okay. Fix anything on the card then tap Save, or tap Speak Log to say it again.');
   } catch (e) { /* user can tap the buttons instead */ }
 }
 
+const CAT = { antenatal: 'Pregnancy care', postnatal: 'After delivery', newborn: 'Newborn', immunization: 'Vaccination', general_followup: 'Other illness / follow-up' };
+const OBS_OPTS = ['pregnant', 'foot swelling', 'swelling', 'BP mentioned', 'fever', 'vaccine', 'missed last check-up', 'missed follow-up', 'recent delivery'];
+
+// Every field on the card can be corrected before saving.
 function renderCard() {
   const c = $('#card'); c.hidden = false;
+  const heard = rec.freeText ? [] : rec.observations;
+  const opts = [...new Set(OBS_OPTS.concat(heard))];
   c.innerHTML = '<b>Visit Log Card</b><label>What I heard</label><div>' + esc(rec.raw) + '</div>' +
     '<label for="nm">Person name</label><input id="nm" class="' + (rec.person_name ? '' : 'warn') + '" value="' + esc(rec.person_name) + '">' +
-    '<label>Category</label><div>' + esc(rec.visit_category) + '</div>' +
-    '<label>Observations</label>' + (rec.observations.length ? '<ul>' + rec.observations.map(o => '<li>' + esc(o) + '</li>').join('') + '</ul>' : '<div class="warn">Nothing understood. Speak again or type.</div>') +
-    '<label>Missed follow-up</label><div>' + (rec.missed_followup ? 'yes' : 'no') + '</div>' +
-    '<label>Reminder date</label><div>' + rec.reminder_date + '</div>' +
-    '<div class="row"><button id="yes">Houdu: save + remind</button><button id="no" class="ghost">Illa: save only</button></div>';
-  $('#yes').onclick = () => commit(true);
-  $('#no').onclick = () => commit(false);
+    '<label for="cat">Category</label><select id="cat">' + Object.keys(CAT).map(k => '<option value="' + k + '"' + (k === rec.visit_category ? ' selected' : '') + '>' + CAT[k] + '</option>').join('') + '</select>' +
+    '<label>Observations (tick what is right)</label><div class="chips">' + opts.map(o => '<label class="chip"><input type="checkbox" class="ob" value="' + esc(o) + '"' + (heard.includes(o) ? ' checked' : '') + '> ' + esc(o) + '</label>').join('') + '</div>' +
+    (rec.freeText ? '<div class="warn">No keywords found. Your words are in the note below. Tick the right options.</div>' : '') +
+    '<label for="note">Note (optional)</label><input id="note" value="' + (rec.freeText ? esc(rec.raw) : '') + '">' +
+    '<label class="chip" style="margin-top:.6rem"><input type="checkbox" id="mf"' + (rec.missed_followup ? ' checked' : '') + '> Missed follow-up</label> ' +
+    '<label class="chip"><input type="checkbox" id="rm"' + (rec.missed_followup ? ' checked' : '') + '> Set a reminder</label>' +
+    '<label for="rd">Reminder date</label><input id="rd" type="date" value="' + rec.reminder_date + '">' +
+    '<div class="row"><button id="save">Save</button><button id="again" class="ghost">Speak again</button></div>';
+  $('#save').onclick = commit;
+  $('#again').onclick = () => { $('#card').hidden = true; rec = null; $('#mic').click(); };
 }
 
-function commit(remind) {
-  rec.person_name = ($('#nm').value || '').trim();
-  if (!rec.person_name || !rec.observations.length) { setStatus('Add a name and at least one observation first.'); return; }
-  const id = Date.now();
-  db.logs.unshift({ ...rec, id, at: new Date().toISOString(), pending_sync: !navigator.onLine });
-  if (remind) db.follow.unshift({ id, name: rec.person_name, reason: rec.observations[0], due: rec.reminder_date, done: false });
-  save(); $('#card').hidden = true; step(0);
-  setStatus('Saved' + (remind ? ' with reminder for ' + rec.reminder_date : '') + (navigator.onLine ? '.' : ' on phone. Will sync when online.'));
-  speak(say('ಸೇವ್ ಆಯಿತು', 'Saved')); rec = null; renderAll();
+// Every confirmed visit goes to Logs. The reminder switch also adds it to Reminders.
+function commit() {
+  if (!rec) return;
+  const obs = $$('.ob:checked').map(x => x.value);
+  const note = $('#note').value.trim();
+  if (note) obs.push(note);
+  const name = $('#nm').value.trim();
+  if (!name || !obs.length) { setStatus('Add a name and tick at least one observation or write a note.'); return; }
+  const remind = $('#rm').checked;
+  const log = { id: Date.now(), person_name: name, visit_category: $('#cat').value, observations: obs,
+    missed_followup: $('#mf').checked, reminder_date: remind ? ($('#rd').value || iso(1)) : null,
+    raw: rec.raw, at: new Date().toISOString(), pending_sync: !navigator.onLine };
+  db.logs.unshift(log);
+  if (remind) db.follow.unshift({ id: log.id, name, reason: obs[0], due: log.reminder_date, done: false });
+  save(); $('#card').hidden = true; step(0); rec = null;
+  setStatus('Saved' + (remind ? ' with reminder for ' + log.reminder_date : '') + (navigator.onLine ? '.' : ' on phone. Will sync when online.'));
+  speak(say('ಸೇವ್ ಆಯಿತು', 'Saved')); renderAll();
 }
 
 function fail(reason, text) {
@@ -155,8 +174,10 @@ function renderAll() {
   const d = due();
   $('#homeDue').innerHTML = d.filter(f => f.due <= iso(0)).map(f => followItem(f, false)).join('') || '<li class="empty">Nothing due today.</li>';
   $('#followList').innerHTML = d.map(f => followItem(f, true)).join('') || '<li class="empty">All follow-ups done.</li>';
-  $('#logList').innerHTML = db.logs.map(l => '<li><b>' + esc(l.person_name) + '</b> <span class="tag">' + esc(l.visit_category) + '</span>' +
-    (l.pending_sync ? ' <span class="tag">pending_sync</span>' : '') + '<small>' + esc(l.observations.join(', ')) + '</small></li>').join('') || '<li class="empty">No logs yet. Tap Speak Log on Home.</li>';
+  const when = l => new Date(l.at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+  $('#logList').innerHTML = db.logs.map(l => '<li><b>' + esc(l.person_name) + '</b> <span class="tag">' + esc(CAT[l.visit_category] || l.visit_category) + '</span>' +
+    (l.pending_sync ? ' <span class="tag">pending_sync</span>' : '') + '<small>' + esc(l.observations.join(', ')) + '</small>' +
+    '<small>Saved ' + when(l) + (l.reminder_date ? ' | reminder ' + l.reminder_date : '') + '</small></li>').join('') || '<li class="empty">No logs yet. Tap Speak Log on Home.</li>';
   $('#draftList').innerHTML = db.drafts.map(x => '<li>' + esc(x.raw) + '<div class="row"><button data-use="' + x.id + '">Review</button><button class="ghost" data-del="' + x.id + '">Delete</button></div></li>').join('') || '<li class="empty">No drafts.</li>';
 }
 
@@ -201,17 +222,20 @@ $('#readAloud').onclick = async () => {
 
 // Export logs as a CSV file so a supervisor can open them in a spreadsheet.
 function toCsv() {
-  const head = ['person_name', 'visit_category', 'observations', 'missed_followup', 'reminder_date', 'saved_at'];
-  const q = v => '"' + String(v).replace(/"/g, '""') + '"';
-  const rows = db.logs.map(l => [l.person_name, l.visit_category, l.observations.join('; '),
-    l.missed_followup, l.reminder_date, l.at].map(q).join(','));
-  return [head.join(',')].concat(rows).join('\n');
+  const head = ['person_name', 'category', 'observations', 'missed_followup', 'reminder_date', 'saved_date', 'saved_time'];
+  const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const rows = db.logs.map(l => {
+    const d = new Date(l.at);
+    return [l.person_name, CAT[l.visit_category] || l.visit_category, l.observations.join('; '), l.missed_followup, l.reminder_date,
+      d.toLocaleDateString('en-CA'), d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })].map(q).join(',');
+  });
+  return '\ufeff' + [head.join(',')].concat(rows).join('\n'); // BOM so Excel reads Kannada correctly
 }
 
 $('#exportCsv').onclick = () => {
   if (!db.logs.length) { setStatus('No logs to export yet.'); return; }
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([toCsv()], { type: 'text/csv' }));
+  a.href = URL.createObjectURL(new Blob([toCsv()], { type: 'text/csv;charset=utf-8' }));
   a.download = 'nudicare-logs.csv';
   a.click();
 };
