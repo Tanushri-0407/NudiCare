@@ -31,3 +31,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px soli
 .empty{color:#44565c;padding:.5rem 0}
 .note{font-size:.8rem;color:#44565c;padding:0 1rem;margin-top:1.5rem}
 @media (prefers-reduced-motion:no-preference){#mic{transition:background .2s,color .2s}}
+#card select,#card input[type=date]{width:100%;font:inherit;padding:.5rem;border:2px solid var(--line);border-radius:8px;background:#fff}
+#card input[type=checkbox]{width:1.3rem;height:1.3rem;padding:0;accent-color:var(--teal)}
+#card .chips{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.3rem}
+#card .chip{display:inline-flex;align-items:center;gap:.4rem;margin:.2rem 0 0;padding:.4rem .7rem;border:2px solid var(--line);border-radius:99px;font-size:.95rem;color:var(--ink)}
